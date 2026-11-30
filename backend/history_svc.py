@@ -18,8 +18,13 @@ def timeline(user=Depends(current_user)):
         ).fetchall():
             events.append(dict(r))
         for r in conn.execute(
-            "SELECT id, code, source AS status, created_at, 'fill' AS kind FROM fills ORDER BY id DESC LIMIT 30"
+            "SELECT f.id, f.code, f.source AS status, f.created_at, 'fill' AS kind, "
+            "f.ticket_id, COALESCE(t.status, '') AS ticket_status "
+            "FROM fills f LEFT JOIN tickets t ON t.id=f.ticket_id "
+            "ORDER BY f.id DESC LIMIT 30"
         ).fetchall():
+            # BUGFIX-07 撤单修锚：成交事件联查委托状态，cancelled 委托名下成交显式标注，
+            # 时间线不得把撤单后成交当成普通合法成交
             events.append(dict(r))
         for r in conn.execute(
             "SELECT id, code, status, created_at, 'funding' AS kind FROM funding_snapshots ORDER BY id DESC LIMIT 20"

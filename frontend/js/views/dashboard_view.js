@@ -22,6 +22,7 @@ window.DashboardView = {
         { label: "活跃标的", value: s.instruments ?? "-" },
         { label: "活跃策略簿", value: s.active_sleeves ?? "-" },
         { label: "未完成委托", value: s.open_tickets ?? "-" },
+        { label: "已撤销委托(禁撮)", value: s.cancelled_tickets ?? "-" },
         { label: "成交笔数", value: s.fills ?? "-" },
         { label: "强平排队", value: s.queued_liquidations ?? "-" },
         { label: "草稿费率", value: s.draft_funding ?? "-" },

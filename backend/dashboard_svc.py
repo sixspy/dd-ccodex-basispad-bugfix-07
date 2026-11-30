@@ -18,6 +18,10 @@ def summary(user=Depends(current_user)):
         open_tickets = conn.execute(
             "SELECT COUNT(*) c FROM tickets WHERE status IN ('open','partial')"
         ).fetchone()["c"]
+        # BUGFIX-07 撤单修锚：总览单列已撤销委托，撤单口径与可撮合口径分开，不混入未完成委托
+        cancelled_tickets = conn.execute(
+            "SELECT COUNT(*) c FROM tickets WHERE status='cancelled'"
+        ).fetchone()["c"]
         fills = conn.execute("SELECT COUNT(*) c FROM fills").fetchone()["c"]
         queued_liq = conn.execute(
             "SELECT COUNT(*) c FROM liquidation_queue WHERE status='queued'"
@@ -43,6 +47,7 @@ def summary(user=Depends(current_user)):
             "instruments": instruments,
             "active_sleeves": sleeves,
             "open_tickets": open_tickets,
+            "cancelled_tickets": cancelled_tickets,
             "fills": fills,
             "queued_liquidations": queued_liq,
             "draft_funding": draft_funding,

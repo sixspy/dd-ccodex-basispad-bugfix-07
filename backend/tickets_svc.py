@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from auth import current_user, require_roles
 from db import audit, connect, row_to_dict
+from locks import acquire_lock, release_lock
 from models import ORDER_TYPES, SIDES, TICKET_STATUSES
 from policies import assert_writable_role, notional, round_px, round_qty
 
@@ -48,11 +49,9 @@ def get_ticket(tid: int, user=Depends(current_user)):
         if not row:
             raise HTTPException(404, "委托不存在")
         fills = [dict(r) for r in conn.execute("SELECT * FROM fills WHERE ticket_id=?", (tid,)).fetchall()]
-        # BUGFIX-07 埋雷：幽灵成交仍标 filled 假绿
-        d = {**dict(row), "fills": fills}
-        if row["status"] == "cancelled" and fills:
-            d["display_filled"] = True
-        return d
+        # BUGFIX-07 撤单修锚：cancelled 委托不得把任何成交包装成合法 filled 假绿。
+        # 历史真实 fills 仍如实返回，但显示口径只认真实状态，禁止 display_filled 假绿灯。
+        return {**dict(row), "fills": fills, "display_filled": row["status"] == "filled"}
 
 
 @router.post("")
@@ -122,13 +121,30 @@ def create_ticket(body: TicketBody, user=Depends(require_roles("admin", "trader"
 @router.post("/{tid}/cancel")
 def cancel_ticket(tid: int, user=Depends(require_roles("admin", "trader"))):
     assert_writable_role(user["role"])
+    # BUGFIX-07 撤单后再撮互斥：撤单与撮合争抢同一委托资源锁，持锁内做状态门禁。
+    resource = f"ticket:{tid}"
     with connect() as conn:
-        row = conn.execute("SELECT * FROM tickets WHERE id=?", (tid,)).fetchone()
-        if not row:
-            raise HTTPException(404, "委托不存在")
-        if row["status"] not in ("open", "partial"):
-            raise HTTPException(409, "当前状态不可撤")
-        conn.execute("UPDATE tickets SET status='cancelled' WHERE id=?", (tid,))
-        audit(conn, user["username"], "cancel", "ticket", tid, row["code"])
-        conn.commit()
-        return {"ok": True, "status": "cancelled"}
+        try:
+            acquire_lock(conn, resource, user["username"], "cancel")
+            row = conn.execute("SELECT * FROM tickets WHERE id=?", (tid,)).fetchone()
+            if not row:
+                raise HTTPException(404, "委托不存在")
+            if row["status"] not in ("open", "partial"):
+                # 败方路径只留痕：状态不可撤（含已撮成/已撤），拒写并审计委托号与当前态
+                audit(
+                    conn,
+                    user["username"],
+                    "cancel_rejected",
+                    "ticket",
+                    tid,
+                    f"{row['code']} status={row['status']} 禁止撤单",
+                )
+                conn.commit()
+                raise HTTPException(409, "当前状态不可撤")
+            conn.execute("UPDATE tickets SET status='cancelled' WHERE id=?", (tid,))
+            audit(conn, user["username"], "cancel", "ticket", tid, row["code"])
+            conn.commit()
+            return {"ok": True, "status": "cancelled"}
+        finally:
+            release_lock(conn, resource, user["username"])
+            conn.commit()

@@ -74,14 +74,26 @@ def match_ticket(body: MatchBody, user=Depends(require_roles("admin", "trader"))
     assert_writable_role(user["role"])
     resource = f"ticket:{body.ticket_id}"
     with connect() as conn:
-        acquire_lock(conn, resource, user["username"], "match")
         try:
+            # 撤单后再撮互斥：cancel 与 match 共用同一委托资源锁
+            acquire_lock(conn, resource, user["username"], "match")
             ticket = conn.execute("SELECT * FROM tickets WHERE id=?", (body.ticket_id,)).fetchone()
             if not ticket:
                 raise HTTPException(404, "委托不存在")
-            # BUGFIX-07 埋雷：match 未排除 cancelled，撤单仍可撮
-            if ticket["status"] not in ("open", "partial", "cancelled"):
-                raise HTTPException(409, "委托不可撮合")
+            # BUGFIX-07 撤单修锚（甲路径）：状态门禁联查，仅 open/partial 可撮合；
+            # cancelled/filled/rejected 一律整笔拒写，正式成交零增。
+            if ticket["status"] not in ("open", "partial"):
+                # 再撮合企图拒写留痕：写清委托号与撤销态（败方路径只留痕）
+                audit(
+                    conn,
+                    user["username"],
+                    "match_rejected",
+                    "ticket",
+                    ticket["id"],
+                    f"{ticket['code']} status={ticket['status']} 禁止再撮合",
+                )
+                conn.commit()
+                raise HTTPException(409, f"委托状态 {ticket['status']} 不可撮合")
             sleeve = conn.execute("SELECT * FROM sleeves WHERE id=?", (ticket["sleeve_id"],)).fetchone()
             if sleeve["status"] != "active":
                 raise HTTPException(409, "策略簿已冻结")
@@ -111,6 +123,23 @@ def match_ticket(body: MatchBody, user=Depends(require_roles("admin", "trader"))
                     raise HTTPException(409, "卖单成交价低于限价")
             px = round_px(px, inst["tick_size"])
             fee = abs(px * fill_qty) * body.fee_bps / 10000.0
+            # BUGFIX-07 撤单修锚：正式 fills 写口前跨表状态门禁联查，
+            # 持锁期间再次联查 tickets 状态，任何非 open/partial 状态在此跨表拒写。
+            gate = conn.execute(
+                "SELECT status, code FROM tickets WHERE id=?", (ticket["id"],)
+            ).fetchone()
+            if gate is None or gate["status"] not in ("open", "partial"):
+                detail_status = gate["status"] if gate else "missing"
+                audit(
+                    conn,
+                    user["username"],
+                    "match_rejected",
+                    "ticket",
+                    ticket["id"],
+                    f"{ticket['code']} write-gate status={detail_status} 跨表拒写",
+                )
+                conn.commit()
+                raise HTTPException(409, f"委托状态 {detail_status}，撮合写口跨表拒写")
             code = _next_fill_code(conn)
             now = time.time()
             cur = conn.execute(

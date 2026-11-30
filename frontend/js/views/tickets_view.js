@@ -60,10 +60,14 @@ window.TicketsView = {
           <tr v-for="r in rows" :key="r.id">
             <td>{{ r.code }}</td><td>{{ r.sleeve_id }}</td><td>{{ r.instrument_id }}</td>
             <td>{{ r.side }}</td><td>{{ r.price }}</td><td>{{ r.qty }}</td><td>{{ r.filled_qty }}</td>
-            <td>{{ r.status }}</td>
+            <td>
+              <span class="tag" :class="r.status==='cancelled'?'bad':(r.status==='filled'?'ok':'warn')">{{ r.status }}</span>
+              <span class="meta" v-if="r.status==='cancelled'">已撤单·禁止再撮合</span>
+            </td>
             <td>
               <button class="btn secondary" v-if="r.status==='open'||r.status==='partial'" @click="match(r.id)">撮合</button>
               <button class="btn danger" v-if="r.status==='open'||r.status==='partial'" @click="cancel(r.id)">撤单</button>
+              <span class="meta" v-else>写口状态门禁拦截</span>
             </td>
           </tr>
         </tbody>

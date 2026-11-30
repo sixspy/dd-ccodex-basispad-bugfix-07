@@ -156,7 +156,7 @@ createApp({
       <InstrumentsView v-else-if="page==='instruments'" :rows="instruments" />
       <SleevesView v-else-if="page==='sleeves'" :rows="sleeves" @refresh="refresh" />
       <TicketsView v-else-if="page==='tickets'" :rows="tickets" :instruments="instruments" :sleeves="sleeves" @refresh="refresh" />
-      <FillsView v-else-if="page==='fills'" :rows="fills" />
+      <FillsView v-else-if="page==='fills'" :rows="fills" :tickets="tickets" />
       <FundingView v-else-if="page==='funding'" :snapshots="fundingSnapshots" :ledgers="fundingLedgers" :instruments="instruments" @refresh="refresh" />
       <MarksView v-else-if="page==='marks'" :rows="marks" :mtm="mtm" :instruments="instruments" @refresh="refresh" />
       <MarginView v-else-if="page==='margin'" :states="marginStates" :liqs="liqs" :sleeves="sleeves" @refresh="refresh" />

@@ -56,7 +56,20 @@ def get_sleeve(sid: int, user=Depends(current_user)):
         margin = row_to_dict(
             conn.execute("SELECT * FROM margin_states WHERE sleeve_id=?", (sid,)).fetchone()
         )
-        return {**dict(row), "positions": positions, "margin": margin}
+        # BUGFIX-07 撤单修锚：策略簿维度单列已撤销/可撮合委托，撤单禁撮口径下沉到簿
+        ticket_counts = conn.execute(
+            "SELECT COALESCE(SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END),0) AS cancelled, "
+            "COALESCE(SUM(CASE WHEN status IN ('open','partial') THEN 1 ELSE 0 END),0) AS openable "
+            "FROM tickets WHERE sleeve_id=?",
+            (sid,),
+        ).fetchone()
+        return {
+            **dict(row),
+            "positions": positions,
+            "margin": margin,
+            "cancelled_tickets": ticket_counts["cancelled"],
+            "openable_tickets": ticket_counts["openable"],
+        }
 
 
 @router.post("")
